@@ -88,6 +88,32 @@ if command -v brew &>/dev/null; then
   brew_install rustup
   echo
 
+  echo "docker plugins:"
+  # Homebrew installs Compose and Buildx outside Docker's default search paths.
+  # Use the Python installed above and preserve any existing Docker settings.
+  "$(brew --prefix python)/bin/python3" - "${DOCKER_CONFIG:-$HOME/.docker}/config.json" "$(brew --prefix)/lib/docker/cli-plugins" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+config_path = Path(sys.argv[1])
+plugin_dir = sys.argv[2]
+config = json.loads(config_path.read_text()) if config_path.exists() else {}
+if not isinstance(config, dict):
+    sys.exit(f"  [error]  {config_path} must contain a JSON object")
+plugin_dirs = config.setdefault("cliPluginsExtraDirs", [])
+if not isinstance(plugin_dirs, list) or not all(isinstance(p, str) for p in plugin_dirs):
+    sys.exit(f"  [error]  cliPluginsExtraDirs in {config_path} must be an array of strings")
+if plugin_dir in plugin_dirs:
+    print("  [skip]   Homebrew Docker plugin directory already configured")
+else:
+    plugin_dirs.append(plugin_dir)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(json.dumps(config, indent=2) + "\n")
+    print(f"  [done]   Docker plugin directory configured in {config_path}")
+PY
+  echo
+
   echo "python:"
   echo "  [done]   Python, pip, venv, and uv installed"
   echo "  [usage]  Create a project environment: python3 -m venv .venv"
