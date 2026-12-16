@@ -82,6 +82,7 @@ if command -v brew &>/dev/null; then
   brew_install uv
 
   # Extras — not needed by .zshrc, just tools I want on every machine.
+  brew_install ffmpeg
   brew_install gh
   brew_install go
   brew_install pgcli
