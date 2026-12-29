@@ -2,7 +2,6 @@
     "workbench.colorTheme": "Light 2026",
     "workbench.startupEditor": "none",
     "editor.fontSize": 14,
-    "editor.fontFamily": "SF Mono, Menlo, Monaco, 'Courier New', monospace",
     "chat.disableAIFeatures": true,
     "editor.minimap.enabled": false,
     "editor.smoothScrolling": true,
@@ -23,5 +22,25 @@
     "window.commandCenter": false,
     "window.title": "${activeEditorMedium}${separator}${rootName}",
     "workbench.browser.dataStorage": "ephemeral",
-    "window.customTitleBarVisibility": "windowed"
+    "window.customTitleBarVisibility": "windowed",
+    "python.analysis.typeCheckingMode": "standard",
+    "diffEditor.maxComputationTime": 0,
+    "diffEditor.maxFileSize": 0,
+    "security.workspace.trust.untrustedFiles": "open",
+    "workbench.editorAssociations": {
+        "*.md": "vscode.markdown.preview.editor"
+    },
+    "editor.fontFamily": "SF Mono, monospace",
+    "terminal.integrated.fontFamily": "SF Mono, monospace",
+    "editor.experimentalGpuAcceleration": "on",
+    "editor.textMateWebAssembly": true,
+    "js/ts.experimental.useTsgo": true,
+    "diffEditor.hideUnchangedRegions.enabled": true,
+    // Hide gutter -- START --
+    "editor.lineNumbers": "off",
+    "editor.glyphMargin": false,
+    "editor.showFoldingControls": "never",
+    "editor.lineDecorationsWidth": 0,
+    "scm.diffDecorations": "none"
+    // Hide gutter -- END --
 }
