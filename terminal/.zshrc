@@ -41,19 +41,17 @@ setopt SHARE_HISTORY          # share across sessions; implies incremental
 # ---------------------------------------------------------------------------
 #  Completion
 # ---------------------------------------------------------------------------
-# compinit rebuilds the dump and runs an fpath security audit on every shell,
-# costing ~100ms. Instead: if a dump rebuilt within the last 24h exists, load
-# it fast and skip the audit (-C); otherwise do a full rebuild (this also
-# covers the first-run / missing-dump case).
+# A successful compinit audit can reuse the dump without touching its mtime.
+# Track the audit separately so an unchanged dump stays fast after day one.
 autoload -Uz compinit
 _zdump=${ZDOTDIR:-$HOME}/.zcompdump
-_zdump_fresh=($_zdump(Nmh-24))
-if (( ${#_zdump_fresh} )); then
+_zaudit=("${_zdump}.audit"(Nmh-24))
+if [[ -s $_zdump ]] && (( $#_zaudit )); then
   compinit -C -d "$_zdump"
-else
-  compinit -d "$_zdump"
+elif compinit -d "$_zdump" && [[ -s $_zdump ]]; then
+  : >| "${_zdump}.audit"
 fi
-unset _zdump _zdump_fresh
+unset _zdump _zaudit
 zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'  # case-insensitive
 zstyle ':completion:*' menu select                     # arrow-key menu
 
@@ -68,12 +66,21 @@ _ZSH_EVALCACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/zsh-evalcache"
 _evalcache() {
   local name=$1; shift
   local cache="$_ZSH_EVALCACHE_DIR/${name}.zsh"
-  local bin=${commands[$1]}
+  local bin=${commands[$1]} tmp
   if [[ ! -s $cache || -z $bin || $bin -nt $cache ]]; then
-    [[ -d $_ZSH_EVALCACHE_DIR ]] || mkdir -p "$_ZSH_EVALCACHE_DIR"
-    "$@" >| "$cache" 2>/dev/null
+    # Generate alongside the cache so other shells always see a complete file.
+    # Keep the previous script if generation fails or produces invalid Zsh.
+    if command mkdir -p "$_ZSH_EVALCACHE_DIR" && tmp=$(command mktemp "$cache.XXXXXXXX"); then
+      {
+        if "$@" >| "$tmp" 2>/dev/null && [[ -s $tmp ]] && command zsh -fn "$tmp"; then
+          command mv -f "$tmp" "$cache"
+        fi
+      } always {
+        [[ ! -e $tmp ]] || command rm -f "$tmp"
+      }
+    fi
   fi
-  source "$cache"
+  [[ -s $cache ]] && source "$cache"
 }
 
 # ---------------------------------------------------------------------------
@@ -90,28 +97,74 @@ autoload -Uz vcs_info add-zsh-hook
 zmodload zsh/datetime
 zmodload -F zsh/stat b:zstat   # zstat builtin — mtime checks without spawning `stat`
 
-# vcs_info — branch + staged/unstaged + untracked + ahead/behind
+# Keep vcs_info's detached-HEAD names, operation labels and patch counts.
+# Its hook reuses the marks computed by _vcs_prompt.
 zstyle ':vcs_info:*' enable git
-zstyle ':vcs_info:git:*' check-for-changes true
-zstyle ':vcs_info:git:*' stagedstr   '%F{green}●%f'
-zstyle ':vcs_info:git:*' unstagedstr '%F{yellow}✚%f'
-zstyle ':vcs_info:git:*' formats       ' %F{cyan}(%b%c%u%m)%f'
-zstyle ':vcs_info:git:*' actionformats ' %F{yellow}(%b|%a%c%u%m)%f'
+zstyle ':vcs_info:git:*' check-for-changes false
+zstyle ':vcs_info:git:*' formats       ' %F{cyan}(%b%m)%f'
+zstyle ':vcs_info:git:*' actionformats ' %F{yellow}(%b|%a%m)%f'
+zstyle ':vcs_info:git*+set-message:*' hooks git-prompt
++vi-git-prompt() {
+  hook_com[branch]=${hook_com[branch]//\%/%%}
+  hook_com[misc]="${_git_changes}${hook_com[misc]}${_git_extra}"
+}
 
-+vi-git-untracked() {
-  if git rev-parse --is-inside-work-tree &>/dev/null \
-     && git status --porcelain 2>/dev/null | grep -q '^??'; then
-    hook_com[misc]+='%F{red}…%f'
+_vcs_prompt() {
+  # Porcelain doesn't report operations. Find their markers without an extra
+  # git process, including when a linked worktree has a relative gitdir file.
+  local root=${PWD:A} gitdir=$GIT_DIR
+  if [[ -z $gitdir ]]; then
+    while [[ ! -e $root/.git ]]; do
+      if [[ -f $root/HEAD && -d $root/objects && -d $root/refs ]]; then
+        vcs_info
+        print -rn -- "$vcs_info_msg_0_"
+        return
+      fi
+      [[ $root == / ]] && return 0
+      root=${root:h}
+    done
+    gitdir=$root/.git
+  fi
+  if [[ -f $gitdir ]]; then
+    local target
+    IFS= read -r target < "$gitdir" || [[ -n $target ]] || return 0
+    target=${target#gitdir: }
+    [[ $target == /* ]] && gitdir=$target || gitdir=${gitdir:h}/$target
+  fi
+
+  # Reduce even very large status streams to six fields. Git quotes unusual
+  # paths in this format, so only the record type and XY columns matter.
+  local branch staged unstaged untracked ahead behind
+  command git --no-optional-locks status --porcelain=v2 --branch --ahead-behind \
+      --ignore-submodules=dirty 2>/dev/null |
+    LC_ALL=C awk '
+      $1 == "#" && $2 == "branch.head" { head = $3 }
+      $1 == "#" && $2 == "branch.ab" { ahead = $3; behind = -$4 }
+      $1 ~ /^[12u]$/ {
+        if (substr($2,1,1) != ".") staged = 1
+        if (substr($2,2,1) != ".") unstaged = 1
+      }
+      $1 == "?" { untracked = 1 }
+      END { if (head != "") print head, staged+0, unstaged+0, untracked+0, ahead+0, behind+0 }
+    ' | read -r branch staged unstaged untracked ahead behind || return 0
+
+  local _git_changes='' _git_extra=''
+  (( staged ))    && _git_changes+='%F{green}●%f'
+  (( unstaged ))  && _git_changes+='%F{yellow}✚%f'
+  (( untracked )) && _git_extra+='%F{red}…%f'
+  (( ahead ))     && _git_extra+=" %F{green}↑${ahead}%f"
+  (( behind ))    && _git_extra+=" %F{red}↓${behind}%f"
+
+  if [[ $branch == '(detached)' || -f $gitdir/MERGE_HEAD || -f $gitdir/CHERRY_PICK_HEAD ||
+        -f $gitdir/BISECT_LOG || -d $gitdir/sequencer || -d $gitdir/rebase-merge ||
+        -d $gitdir/rebase-apply || -d $gitdir/patches ]]; then
+    vcs_info
+    print -rn -- "$vcs_info_msg_0_"
+  else
+    # A literal % in a branch must survive zsh prompt expansion.
+    print -rn -- " %F{cyan}(${branch//\%/%%}${_git_changes}${_git_extra})%f"
   fi
 }
-+vi-git-ahead-behind() {
-  # --left-right --count gives "ahead<TAB>behind" in a single git call
-  local ahead behind
-  read -r ahead behind <<<"$(git rev-list --left-right --count 'HEAD...@{u}' 2>/dev/null)"
-  (( ahead  > 0 )) && hook_com[misc]+=" %F{green}↑${ahead}%f"
-  (( behind > 0 )) && hook_com[misc]+=" %F{red}↓${behind}%f"
-}
-zstyle ':vcs_info:git*+set-message:*' hooks git-untracked git-ahead-behind
 
 # Command duration — exposes $_cmd_duration when last command took ≥2s
 _cmd_timer_start() { _cmd_timer=$EPOCHREALTIME }
@@ -195,39 +248,36 @@ _aws_segment() {
   fi
 }
 
-# Async vcs_info — keep the prompt instant, even in huge repos.
-# vcs_info plus our untracked / ahead-behind hooks fire several git commands
-# (status --porcelain, two rev-list --count). Running them synchronously in
-# precmd blocks the prompt from drawing until git answers. Instead we compute
-# the git segment in a forked process and use a ZLE fd watcher (`zle -F`) to
-# splice the result back in and redraw — the prompt appears immediately and the
-# git segment fills in a few ms later, with no external plugins.
-typeset -g _vcs_async_fd=0
+# Keep at most one Git worker running. Rapid commands request one fresh
+# calculation when the old result arrives. Keep the watcher across reloads.
+typeset -gi _vcs_async_fd _vcs_async_pending
 
 _vcs_async_start() {
-  # Tear down a still-running worker from a previous (rapid) prompt.
   if (( _vcs_async_fd )); then
-    zle -F "$_vcs_async_fd" 2>/dev/null
-    exec {_vcs_async_fd}<&- 2>/dev/null
-    _vcs_async_fd=0
+    _vcs_async_pending=1
+    return
   fi
 
-  # Fork a worker that computes vcs_info and streams the message back over a
-  # pipe. The worker inherits the current $PWD, so git runs in the right repo.
-  exec {_vcs_async_fd}< <(vcs_info; print -rn -- "$vcs_info_msg_0_")
-
-  # ZLE invokes the callback once the worker finishes (its pipe hits EOF).
-  zle -F "$_vcs_async_fd" _vcs_async_done
+  exec {_vcs_async_fd}< <(_vcs_prompt) || return
+  if ! zle -F "$_vcs_async_fd" _vcs_async_done; then
+    exec {_vcs_async_fd}<&-
+    _vcs_async_fd=0
+  fi
 }
 
 _vcs_async_done() {
   local fd=$1 resp
   zle -F "$fd"                          # unregister this watcher
-  IFS= read -r -d '' -u "$fd" resp      # slurp the whole git segment (-d '' = to EOF)
+  IFS= read -r -d '' -u "$fd" resp || : # read through EOF
   exec {fd}<&-                          # close our end of the pipe
   _vcs_async_fd=0
-  vcs_info_msg_0_=$resp
-  zle reset-prompt                      # redraw the prompt with fresh git info
+  if (( _vcs_async_pending )); then
+    _vcs_async_pending=0
+    _vcs_async_start
+  elif [[ $resp != $vcs_info_msg_0_ ]]; then
+    vcs_info_msg_0_=$resp
+    zle reset-prompt
+  fi
 }
 
 # A new directory may be a different repo — blank the git segment instead of
@@ -359,17 +409,21 @@ gnew() {
   git switch -c "$1" && git push -u origin "$1"
 }
 
-# Delete branch locally and remotely
+# Only delete the remote branch if Git accepted the local deletion.
 gdel() {
-  git branch -d "$1" 2>/dev/null
-  git push origin --delete "$1" 2>/dev/null
-  echo "Deleted branch: $1"
+  if (( $# != 1 )) || [[ -z $1 ]]; then
+    print -u2 'Usage: gdel <branch>'
+    return 2
+  fi
+  git branch -d -- "$1" &&
+    git push origin --delete "refs/heads/$1" &&
+    print -r -- "Deleted branch: $1"
 }
 
 # Delete local branches whose upstream is gone (e.g. squash-merged PRs, which
 # `git branch -d` can't detect as merged). Asks before deleting.
 gbclean() {
-  git fetch --prune
+  git fetch --prune || return
   local -a gone
   gone=(${(f)"$(git for-each-ref --format='%(refname:short) %(upstream:track)' refs/heads \
     | awk '$2 == "[gone]" {print $1}')"})
@@ -467,6 +521,10 @@ alias reload="source ~/.zshrc && echo '✓ .zshrc reloaded'"
 # ---------------------------------------------------------------------------
 alias projects="cd ~/Projects"
 alias repos="cd ~/Repos"
+if [[ -d ~/Repositories ]]; then
+  [[ -d ~/Projects ]] || alias projects="cd ~/Repositories"
+  [[ -d ~/Repos ]] || alias repos="cd ~/Repositories"
+fi
 alias desk="cd ~/Desktop"
 alias dl="cd ~/Downloads"
 
@@ -616,11 +674,24 @@ if command -v fzf &>/dev/null; then
     git log --oneline --graph --color=always | fzf --ansi --reverse --preview 'git show --color=always {2}'
   }
 
-  # Fuzzy file add
+  # Keep the short status display, but pass literal, NUL-delimited paths to Git.
   fadd() {
-    local files
-    files=$(git status -s | fzf -m --height 40% --reverse | awk '{print $2}')
-    [ -n "$files" ] && echo "$files" | xargs git add && git status -sb
+    local root record files
+    root=$(git rev-parse --show-toplevel) || return
+    files=$(
+      # Show each side of an unstaged move. Skip index-only changes, including
+      # old paths from a staged rename, which Git can no longer add.
+      git --no-optional-locks status --porcelain=v1 -z --untracked-files=all --no-renames |
+        while IFS= read -r -d '' record; do
+          if [[ ${record[2]} != ' ' ]]; then print -rN -- "$record"; fi
+        done |
+        fzf -m --height 40% --reverse --read0 --print0
+    ) || return
+    [[ -n $files ]] || return
+    print -rn -- "$files" |
+      while IFS= read -r -d '' record; do print -rN -- "${record[4,-1]}"; done |
+      git -C "$root" --literal-pathspecs add --pathspec-from-file=- --pathspec-file-nul &&
+      git status -sb
   }
 fi
 
@@ -667,18 +738,40 @@ if command -v rg &>/dev/null; then
 
   # FZF-powered interactive ripgrep (if fzf available)
   if command -v fzf &>/dev/null; then
-    # Live grep: type and results update in real time
+    # rgfzf [path] searches as you type. --fuzzy [path] loads all lines once.
     rgfzf() {
-      command rg --smart-case --color=always --line-number -- '' "${1:-.}" |
-        fzf --ansi --delimiter : \
-            --preview 'bat --color=always --highlight-line {2} {1} 2>/dev/null || head -n $((${2:-1}+20)) {1}' \
-            --preview-window 'up,60%,+{2}-10'
+      local search='rg --smart-case --color=always --line-number --with-filename -- {q} "$RGFZF_PATH"'
+      local -a mode
+      if [[ $1 == --fuzzy ]]; then
+        shift
+        mode=(--bind "start:reload:$search")
+      else
+        mode=(--disabled --bind "change:reload:test -n {q} && sleep 0.1 && $search || true")
+      fi
+      # Parse the file and line only for the preview. Transforming every row
+      # with --with-nth would make fzf retain a second copy of the input.
+      RGFZF_PATH="${1:-.}" fzf "${mode[@]}" --ansi --with-shell 'zsh -f -c' \
+        --preview-window 'up,60%' --preview '
+          entry={}
+          file=${entry%%:<->:*}
+          # A timestamp in a filename can also contain :number:.
+          while [[ $file != "$entry" && ! -f $file ]]; do
+            rest=${entry#"$file":}
+            file+=:${rest%%:<->:*}
+          done
+          line=${${entry#"$file":}%%:*}
+          [[ $line == <-> ]] || exit 0
+          context=$((FZF_PREVIEW_LINES < 20 ? FZF_PREVIEW_LINES / 3 : 10))
+          first=$((line > context ? line - context : 1))
+          last=$((first + 99))
+          bat --color=always --highlight-line "$line" --line-range "$first:$last" -- "$file" 2>/dev/null ||
+            sed -n "${first},${last}p;${last}q" < "$file"' </dev/null
     }
 
     # Live file finder with preview
     rgff() {
-      command rg --files "${1:-.}" |
-        fzf --preview 'bat --color=always {} 2>/dev/null || head -60 {}'
+      command rg --files --null -- "${1:-.}" |
+        fzf --read0 --preview 'bat --color=always --line-range=:100 -- {} 2>/dev/null || head -n 100 < {}'
     }
   fi
 fi
@@ -687,15 +780,13 @@ fi
 #  Zsh plugins — autosuggestions then syntax highlighting (highlighting MUST be last)
 # ---------------------------------------------------------------------------
 if [ -f /opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]; then
+  # All widgets are registered before the first prompt. Bind them just once.
+  ZSH_AUTOSUGGEST_MANUAL_REBIND=1
   source /opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh
 fi
 if [ -f /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]; then
   source /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 fi
-
-# ---------------------------------------------------------------------------
-#  End of .zshrc
-# ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
 #  Node / nvm — lazy loaded (was ~500ms, the bulk of startup time)
@@ -744,14 +835,15 @@ path=("$HOME/.local/bin" $path)
 
 # Homebrew puts unversioned python/pip commands here. Append this fallback so
 # an activated virtual environment or version manager keeps precedence.
-# Resolve the formula alias: its actual prefix is versioned (python@3.x).
-if command -v brew &>/dev/null; then
+# Use the stable opt link. Only ask brew if the link is missing.
+_python_prefix="${HOMEBREW_PREFIX:-/opt/homebrew}/opt/python"
+if [[ ! -d $_python_prefix/libexec/bin ]] && command -v brew &>/dev/null; then
   _python_prefix=$(brew --prefix python 2>/dev/null)
-  if [[ -n $_python_prefix && -d $_python_prefix/libexec/bin ]]; then
-    path+=("$_python_prefix/libexec/bin")
-  fi
-  unset _python_prefix
 fi
+if [[ -n $_python_prefix && -d $_python_prefix/libexec/bin ]]; then
+  path+=("$_python_prefix/libexec/bin")
+fi
+unset _python_prefix
 
 # brew's rustup formula ships the cargo/rustc/rustfmt shims in its own keg and
 # no longer installs rustup-init, so ~/.cargo/bin is never created.
@@ -759,3 +851,8 @@ path=("$HOMEBREW_PREFIX/opt/rustup/bin" $path)
 
 # opencode installs its launcher here and never touches the shell profile.
 path=("$HOME/.opencode/bin" $path)
+
+# pnpm
+export PNPM_HOME="$HOME/Library/pnpm"
+path=("$PNPM_HOME/bin" $path)
+# pnpm end
