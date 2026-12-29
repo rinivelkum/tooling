@@ -1,57 +1,77 @@
 {
-    "workbench.colorTheme": "Light 2026",
-    "workbench.experimental.modernUI": true,
-    "workbench.modernUIFrostedGlass": true,
-    "workbench.modernUIFrostedGlassOpacity": 65,
-    "workbench.experimental.modernUIEditorTabStyle": "connected",
-    "accessibility.dimUnfocused.enabled": true,
-    "accessibility.dimUnfocused.opacity": 0.85,
+    // Window and navigation
     "workbench.startupEditor": "none",
-    "editor.fontSize": 14,
-    "chat.disableAIFeatures": true,
-    "editor.minimap.enabled": false,
-    "editor.smoothScrolling": true,
-    "editor.cursorSmoothCaretAnimation": "on",
-    "workbench.list.smoothScrolling": true,
-    "terminal.integrated.smoothScrolling": true,
-    "terminal.integrated.cursorBlinking": true,
-    "terminal.integrated.cursorStyle": "line",
-    "editor.cursorBlinking": "phase",
-    "editor.guides.bracketPairs": "active",
+    "window.density.layout": "compact",
+    "window.customTitleBarVisibility": "windowed",
+    "window.title": "${activeEditorMedium}${separator}${rootName}",
+    "window.commandCenter": false,
     "workbench.activityBar.location": "hidden",
     "workbench.editor.editorActionsLocation": "hidden",
-    "editor.scrollbar.horizontalScrollbarSize": 8,
-    "editor.scrollbar.verticalScrollbarSize": 0,
-    "diffEditor.renderSideBySide": false,
-    "terminal.integrated.fontSize": 14,
-    "git.autofetch": true,
-    "git.confirmSync": false,
-    "window.density.layout": "compact",
-    "editor.scrollbar.horizontal": "hidden",
-    "editor.scrollbar.vertical": "hidden",
     "breadcrumbs.enabled": false,
-    "window.commandCenter": false,
-    "window.title": "${activeEditorMedium}${separator}${rootName}",
-    "workbench.browser.dataStorage": "ephemeral",
-    "window.customTitleBarVisibility": "windowed",
-    "python.analysis.typeCheckingMode": "standard",
-    "diffEditor.maxComputationTime": 0,
-    "diffEditor.maxFileSize": 0,
-    "security.workspace.trust.untrustedFiles": "open",
-    "workbench.editorAssociations": {
-        "*.md": "vscode.markdown.preview.editor"
-    },
+
+    // Theme, tabs and focus
+    "workbench.colorTheme": "Light 2026",
+    // Modern UI enables connected tabs and frosted menus.
+    "workbench.experimental.modernUI": true,
+    "workbench.experimental.modernUIEditorTabStyle": "connected",
+    "workbench.modernUIFrostedGlass": true,
+    "workbench.modernUIFrostedGlassOpacity": 65,
+    "accessibility.dimUnfocused.enabled": true,
+    "accessibility.dimUnfocused.opacity": 0.85,
+
+    // Editor font and rendering
     "editor.fontFamily": "SF Mono, monospace",
-    "terminal.integrated.fontFamily": "SF Mono, monospace",
+    "editor.fontSize": 14,
     "editor.experimentalGpuAcceleration": "on",
     "editor.textMateWebAssembly": true,
-    "js/ts.experimental.useTsgo": true,
-    "diffEditor.hideUnchangedRegions.enabled": true,
-    // Hide gutter -- START --
+
+    // Cursor animation and active bracket guides
+    "editor.cursorSmoothCaretAnimation": "on",
+    "editor.cursorBlinking": "phase",
+    "editor.guides.bracketPairs": "active",
+
+    // Gutter and source control markers
     "editor.lineNumbers": "off",
     "editor.glyphMargin": false,
     "editor.showFoldingControls": "never",
     "editor.lineDecorationsWidth": 0,
-    "scm.diffDecorations": "none"
-    // Hide gutter -- END --
+    "scm.diffDecorations": "none",
+
+    // Scrolling and minimap
+    "editor.smoothScrolling": true,
+    "workbench.list.smoothScrolling": true,
+    "editor.minimap.enabled": false,
+    "editor.scrollbar.horizontal": "hidden",
+    "editor.scrollbar.horizontalScrollbarSize": 8,
+    "editor.scrollbar.vertical": "hidden",
+    // Zero width also hides the overview ruler along the right edge.
+    "editor.scrollbar.verticalScrollbarSize": 0,
+
+    // Integrated terminal
+    "terminal.integrated.fontFamily": "SF Mono, monospace",
+    "terminal.integrated.fontSize": 14,
+    "terminal.integrated.smoothScrolling": true,
+    "terminal.integrated.cursorStyle": "line",
+    "terminal.integrated.cursorBlinking": true,
+
+    // Git and inline diffs
+    "git.autofetch": true,
+    "git.confirmSync": false,
+    "diffEditor.renderSideBySide": false,
+    "diffEditor.hideUnchangedRegions.enabled": true,
+    // Zero removes the time and file size limits for diff calculations.
+    "diffEditor.maxComputationTime": 0,
+    "diffEditor.maxFileSize": 0,
+
+    // Language tools and Markdown preview
+    "python.analysis.typeCheckingMode": "standard",
+    "js/ts.experimental.useTsgo": true,
+    "workbench.editorAssociations": {
+        "*.md": "vscode.markdown.preview.editor"
+    },
+
+    // Privacy and workspace trust
+    "chat.disableAIFeatures": true,
+    "workbench.browser.dataStorage": "ephemeral",
+    "security.workspace.trust.untrustedFiles": "open"
 }
